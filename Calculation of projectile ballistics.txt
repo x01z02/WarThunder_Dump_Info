@@ -1,4 +1,4 @@
-Projectile Ballistics — Complete Implementation Prompt
+Projectile Ballistics
 Purpose of this document: a self-contained technical brief for an AI assistant (or a developer) that must implement physically credible projectile ballistics in a game or simulation. It covers the state model, the integrator, the aerodynamic drag model, atmospheric corrections, parameter sources, numerical stability, and the common mistakes that make a "working" implementation quietly wrong.
 
 1. Define the physical model before writing any code
