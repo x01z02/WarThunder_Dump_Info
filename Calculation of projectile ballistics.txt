@@ -1,0 +1,219 @@
+Projectile Ballistics — Complete Implementation Prompt
+Purpose of this document: a self-contained technical brief for an AI assistant (or a developer) that must implement physically credible projectile ballistics in a game or simulation. It covers the state model, the integrator, the aerodynamic drag model, atmospheric corrections, parameter sources, numerical stability, and the common mistakes that make a "working" implementation quietly wrong.
+
+1. Define the physical model before writing any code
+A projectile is a point mass with position p, velocity v, mass m, cross-sectional area A, and a drag coefficient C_d. The only two forces that matter for a shell, bullet, or unguided rocket are gravity and aerodynamic drag:
+
+m · dv/dt = -½ · ρ(h) · C_d(M) · A · |v| · v  +  m · g
+dp/dt = v
+Everything else (wind, Coriolis, Magnus, spin drift, yaw-of-repose) is a refinement. Do not add them before the core model is correct, and do not silently omit them while claiming high fidelity — state clearly which terms you include.
+
+Required conventions, fix them once and never mix them up:
+
+Right-handed coordinate system; gravity along −Y (or −Z, but pick one).
+h = height above the local ground or above sea level — document which. Air density must be driven by the same reference the atmosphere model expects.
+All quantities in SI: metres, seconds, kilograms, radians internally. Convert only at UI boundaries.
+Velocities in m/s, never in km/h, never mixed with "units per tick".
+2. State layout
+Store per projectile at minimum:
+
+field	meaning	units
+pos	position	m
+vel	velocity	m/s
+mass	projectile mass	kg
+area	cross-section (π·d²/4)	m²
+cdScale	per-ammo drag multiplier	dimensionless
+dragType	which C_d(M) profile to use	enum
+age	accumulated flight time	s
+prevDragK	cached coefficient (optional)	1/m
+Keeping prevDragK and reusing it when the Mach number barely changed is a legitimate optimisation: the C_d lookup is the most expensive part of the step.
+
+3. The integrator — this is where most implementations go wrong
+Naive explicit Euler on the drag term is unstable at high speed:
+
+v -= k · |v| · v · dt        # WRONG: explodes when k·|v|·dt approaches 1
+Use the closed-form solution of the quadratic drag ODE instead. For dv/dt = −k·|v|·v with constant k over the step, the exact update is:
+
+speed  = |v|
+factor = 1 / (1 + k · speed · dt)
+v     *= factor
+Then apply gravity and integrate position with the new velocity (semi-implicit / symplectic ordering):
+
+speed = length(v)
+k     = dragCoefficient(pos.y, speed, projectile)
+v     = v / (1 + k * speed * dt)
+v.y  -= g * dt
+pos  += v * dt
+Notes that matter:
+
+This ordering (drag → gravity → position) is what a mature engine does and it keeps energy behaviour sane. Reversing gravity and drag changes trajectories measurably at long range.
+The closed-form factor is stable for any k·speed·dt > 0. Still guard against k·speed·dt being huge — clamp dt rather than clamping k.
+Never use a variable frame delta for projectile physics. Run projectiles on a fixed physics tick (e.g. 1/60 or 1/120 s) and interpolate for rendering.
+For very fast projectiles (APFSDS, tank rounds) use sub-stepping: split the tick so that speed · dt_sub stays below a fraction of the target size, otherwise you get tunnelling through thin objects.
+4. Drag coefficient
+k = 0.5 · ρ(h) · C_d(M) · cdScale · A / m        [1/m]
+A = π · d² / 4, where d is the projectile calibre (diameter). Note the 0.78539816 factor — it is π/4, and getting it wrong is a classic silent error that scales all drag by 21%.
+
+C_d is not a constant and not a single number per projectile class. It is a function of the Mach number, with a transonic hump near M ≈ 1. Two practical profile families:
+
+Profile A — heavy, full fidelity (recommended default):
+
+M < 0.61      : 0.308
+0.61 – 1.00   : 0.505 · (M − 0.61)^2.31 + 0.308
+1.00 – 1.40   : 0.4485 · (M − 1)^0.505 · exp(−5.68 · (M − 1)) + 0.551
+1.40 – 4.00   : M / (0.356·M² + 2.237·M − 1.4)
+M ≥ 4.00      : 0.302
+Profile B — alternative heavy curve:
+
+M < 0.73      : 0.157
+0.73 – 0.82   : 0.033·M + 0.133
+0.82 – 0.91   : 3.9·M² − 6.4194·M + 2.8025832
+0.91 – 1.00   : 1.5·M − 1.176
+1.00 – 1.18   : −1.6·M² + 3.7632·M − 1.8287616
+1.18 – 1.62   : 0.384 · sin(1.85 / M)
+1.62 – 3.06   : 0.29 / M + 0.172
+M ≥ 3.06      : −0.011·M + 0.301
+Profile C — cheap, no transcendentals (use when CPU-bound):
+
+M < 0.901     : 0.1575
+0.901 – 3.45  : (134603.94·M − 106478.87) / (115600·M²)
+M > 3.45      : 0.260207
+Profile D — no drag at all: free-fall parabola. Legitimate for bombs, some mortars, and debug projectiles. Select it explicitly rather than by accident.
+
+If you want real fidelity instead of these approximations, use a published drag table (G1, G7, G8) sampled per projectile form factor and interpolate linearly in M. Never interpolate between C_d values across the transonic region with a smooth spline — the curve has genuine structure there.
+
+5. Atmosphere
+Density must vary with altitude, otherwise long shots are systematically wrong.
+
+h = clamp(height, 0, 18300)                      # metres
+poly(h) = ((((2.2871901e−19·h − 5.8355603e−14)·h
+           + 3.53118e−9)·h − 9.5938703e−5)·h + 1)
+ρ(h) = 1.225 · poly(h) · 18300 / max(h, 18300)
+Reference constants: sea-level density 1.225 kg/m³, sea-level temperature 288.16 K, sea-level pressure 101300 Pa, g = 9.81 m/s².
+
+For the Mach number you need the local speed of sound:
+
+T(h) = 288.16 − 0.0065 · min(h, 11000)          # troposphere, K
+a(h) = sqrt(1.4 · 287.05 · T(h))
+M    = |v| / a(h)
+If your engine uses the polynomial form instead, this equivalent is fine:
+
+M = |v| / ( sqrt(P(h) + 1) · 288.16 ) · 20.1
+P(h) = ((((3.9730602e−18·h − 5.7110397e−14)·h + 2.1806899e−10)·h − 2.2771201e−5)·h + 1)
+Pick one and keep it consistent with the density model. Mixing a sea-level speed of sound with an altitude-dependent density is a common and invisible bug.
+
+Optional but cheap and worthwhile: model wind as a constant vector w, and replace v with the relative velocity (v − w) inside the drag term only, not inside the position integration.
+
+6. Parameters per projectile
+Every ammunition type needs, at minimum:
+
+mass (kg)
+calibre (m, or mm with an explicit conversion)
+cdScale — a per-ammo multiplier on top of the curve, used for tuning
+dragType — selects one of the profiles above
+startSpeed and useStartSpeed — the muzzle velocity, and whether to derive it from propellant data instead
+maxDistance — a hard cull distance, so you can despawn without a raycast
+Do not hardcode one mass and one calibre for all shells. That is the single most common shortcut and it makes every trajectory wrong except the one you tested.
+
+7. Aim prediction is a different problem — do not conflate them
+Simulation and aim assist are separate systems and should not share a code path.
+
+The simulation integrates the full model above, tick by tick.
+The aim solver answers: "at what launch angle do I hit a target at range R with muzzle speed v?" The cheap version ignores drag and uses the closed-form parabola:
+g  = 9.81
+dy = shooterY − targetY
+dxz² = (targetX − shooterX)² + (targetZ − shooterZ)²
+D  = (2·dy·v² − dxz²·g) · g + v⁴
+if D < 0: no solution (target out of range for this projectile)
+θ  = atan( (v² − sqrt(D)) / (g · sqrt(dxz²)) )      # low arc
+The high-arc branch uses (v² + sqrt(D)). Direction then follows from cos θ / sqrt(dxz²) on the horizontal components and sin θ vertically.
+
+Because the solver ignores drag and the simulation does not, the aim marker will systematically under-lead at long range. That is expected and acceptable for a HUD. If you need an exact solution, do a bisection on the launch angle using the real simulator (30–50 iterations converges to 1e−5 rad) — but do it on a worker thread, never per frame per target.
+8. Reference implementation
+struct Vec3 { float x, y, z; };
+
+struct Projectile {
+    Vec3  pos, vel;
+    float mass, calibre;
+    float cdScale;
+    int   dragType;   // 1..3 = profiles, 4 = none
+    float age;
+};
+
+static const float G    = 9.81f;
+static const float RHO0 = 1.225f;
+
+float airDensity(float h) {
+    h = clamp(h, 0.0f, 18300.0f);
+    float r = ((((2.2871901e-19f*h - 5.8355603e-14f)*h
+               + 3.53118e-9f)*h - 9.5938703e-5f)*h + 1.0f);
+    return RHO0 * r * 18300.0f / std::max(h, 18300.0f);
+}
+
+float soundSpeed(float h) {
+    float T = 288.16f - 0.0065f * std::min(h, 11000.0f);
+    return std::sqrt(1.4f * 287.05f * T);
+}
+
+float cdCurve(float M, int type) {
+    if (type == 4) return 0.0f;
+    if (type == 1) {
+        if (M < 0.61f) return 0.308f;
+        if (M < 1.00f) return 0.505f*std::pow(M-0.61f,2.31f) + 0.308f;
+        if (M < 1.40f) return 0.4485f*std::pow(M-1.0f,0.505f)
+                              *std::exp(-5.68f*(M-1.0f)) + 0.551f;
+        if (M < 4.00f) return M / (0.356f*M*M + 2.237f*M - 1.4f);
+        return 0.302f;
+    }
+    // type 2 / 3: other profile tables
+    return 0.3f;
+}
+
+void step(Projectile& p, float dt, const Vec3& wind) {
+    Vec3 rel = { p.vel.x - wind.x, p.vel.y - wind.y, p.vel.z - wind.z };
+    float speed = std::sqrt(rel.x*rel.x + rel.y*rel.y + rel.z*rel.z);
+
+    float h  = p.pos.y;
+    float M  = speed / soundSpeed(h);
+    float A  = 3.14159265f * p.calibre * p.calibre * 0.25f;
+    float k  = 0.5f * airDensity(h) * cdCurve(M, p.dragType)
+             * p.cdScale * A / p.mass;
+
+    float f = 1.0f / (1.0f + k * speed * dt);
+    p.vel.x *= f;
+    p.vel.y *= f;
+    p.vel.z *= f;
+
+    p.vel.y -= G * dt;
+
+    p.pos.x += p.vel.x * dt;
+    p.pos.y += p.vel.y * dt;
+    p.pos.z += p.vel.z * dt;
+
+    p.age += dt;
+}
+9. Validation — do this before shipping
+Zero-drag sanity check: with dragType = 4, a projectile launched at 45° with speed v must land at v²/g metres. If it does not, the integrator is wrong, not the drag model.
+Terminal velocity check: drop a projectile with no initial velocity and confirm it converges to sqrt(2mg / (ρ·C_d·A)).
+Energy monotonicity: total mechanical energy must never increase with drag enabled. If it does, your step ordering is wrong.
+Tick-rate independence: run the same shot at 1/60 and 1/240 s. Positions at 2 s of flight should agree to within centimetres. If not, the integrator is not stable.
+Regression table: keep a small set of (ammo, angle, speed, range, impact point) tuples and assert against them after every physics change.
+10. Pitfalls to explicitly avoid
+Treating C_d as constant. It is the dominant error source at long range.
+Using sea-level density at altitude, or forgetting density entirely.
+Explicit Euler on the drag term — it is unstable, and the failure looks like "the shell vanished", not like a math bug.
+Mixing units: calibre in mm with area computed as if metres, mass in grams, speed in km/h.
+Using the aim solver's angle as if it were the truth and then debugging the "inaccuracy" of the simulator.
+Integrating projectiles on the render frame delta.
+Forgetting the π/4 factor in the cross-section.
+Applying wind to the drag term but not to the relative velocity used for the Mach number, or vice versa.
+11. Fidelity ladder — state where you sit
+Be explicit about which tier your implementation targets, because the difference is enormous and users will notice:
+
+Tier	Model	Notes
+0	Parabola, no drag	bombs, debug, arcade
+1	Constant drag coefficient	short-range bullets
+2	C_d(M) table, constant density	tank/artillery at sea level
+3	C_d(M) + density by altitude	full small-arms and artillery model
+4	Tier 3 + wind + spin/yaw effects	precision exterior ballistics
+Tiers 2 and 3 are what a realistic vehicle or infantry game needs. Tier 4 is for dedicated ballistics simulators and is rarely worth the cost in a game.
