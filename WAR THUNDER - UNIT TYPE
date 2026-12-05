@@ -1,0 +1,92 @@
+WAR THUNDER - UNIT TYPE / CLASS NAMES
+================================================
+
+Two separate naming families exist in the binary:
+
+1) exp_*  = "unitClass"  (hangar / research-tree class)
+2) type_* = unit tag      (role / icon / tactical map)
+
+Both families are listed in full below. No other vehicle
+exp_* or type_* strings exist in this build.
+
+------------------------------------------------
+1) exp_*  (unitClass)
+------------------------------------------------
+
+GROUND:
+  exp_tank             - tank (medium / main battle; light tank is treated as this)
+  exp_heavy_tank       - heavy tank
+  exp_tank_destroyer   - tank destroyer / SPG
+  exp_SPAA             - self-propelled anti-aircraft gun
+  exp_human            - infantry / human
+
+AIR:
+  exp_fighter          - fighter
+  exp_assault          - assault aircraft / attacker
+  exp_bomber           - bomber
+  exp_helicopter       - helicopter
+  dummy_plane          - dummy / placeholder plane (service only)
+  dummy_plane_default  - default dummy plane (service only)
+
+NAVAL:
+  exp_torpedo_boat     - torpedo boat
+  exp_gun_boat         - gun boat
+  exp_torpedo_gun_boat - torpedo-gun boat
+  exp_submarine_chaser - submarine chaser
+  exp_destroyer        - destroyer
+  exp_cruiser          - cruiser
+  exp_naval_ferry_barge- naval ferry barge / landing barge
+  exp_ship             - ship (generic, used in sub_1415A0380)
+
+NOT VEHICLE CLASSES (economy / logic, listed only for completeness):
+  exp_transport, exp_class1, exp_zero, exp_received,
+  exp_convert, exp_to_gold_rate
+
+------------------------------------------------
+2) type_*  (unit tags)
+------------------------------------------------
+
+AIR:
+  type_fighter
+  type_heavy_fighter
+  type_interceptor
+  type_assault
+  type_strike_aircraft
+  type_bomber
+  type_longrange_bomber
+  type_strike_ucav
+  type_hydroplane
+
+HELICOPTER:
+  type_attack_helicopter
+  type_utility_helicopter
+
+GROUND / INFANTRY:
+  type_light_tank
+  type_exoskeleton
+
+NAVAL:
+  type_boat
+  type_barge
+  type_frigate
+  type_destroyer
+  type_light_cruiser
+  type_heavy_cruiser
+  type_battlecruiser
+  type_battleship
+  type_torpedo
+  type_ship
+
+------------------------------------------------
+3) Plain broad tags (no prefix)
+------------------------------------------------
+Used as wide categories in the same classifier functions:
+  air, tank, boat, destroyer, ship, human
+
+------------------------------------------------
+SUMMARY
+------------------------------------------------
+  exp_*    : 16 vehicle classes (light tank merged into exp_tank)
+  type_*   : 22 vehicle tags
+  broad    : air, tank, boat, destroyer, ship, human
+  dummy_*  : dummy_plane, dummy_plane_default
